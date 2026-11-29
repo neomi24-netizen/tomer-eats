@@ -123,6 +123,7 @@ ul.plain{list-style:none;margin:0;padding:0}
 img{max-width:100%}
 </style>
 
+<script src="firebase-config.js"></script>
 </head>
 <body>
 <script>
@@ -228,7 +229,7 @@ const KEY='tomer-eats-v1';
 let S={custom:[],logs:{},alg:{},react:[],plan:{},shop:{},recipes:[],photos:{},avatar:'',skips:{}};
 try{const r=localStorage.getItem(KEY);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
 let saveFail=false;
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saveFail=true}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saveFail=true}if(typeof pushCloud==='function')pushCloud()}
 const $=s=>document.querySelector(s);
 function h(tag,a,...kids){const e=document.createElement(tag);if(a)for(const k in a){const v=a[k];if(k==='class')e.className=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(k.startsWith('aria-'))e.setAttribute(k,String(v));else if(v===true)e.setAttribute(k,'');else if(v!==false&&v!=null)e.setAttribute(k,v)}
   kids.flat().forEach(c=>{if(c==null||c===false)return;e.append(c.nodeType?c:document.createTextNode(c))});return e}
@@ -536,6 +537,7 @@ function viewJournal(v){
       try{const dl=await claude.use('downloads');if(dl){await dl.save({filename:'tomer-eats-backup-'+iso()+'.json',data});out.textContent='הגיבוי נשמר.';ok=true}}catch(e){if(e&&e.code==='declined')return}
       if(!ok){const ta=h('textarea',{id:'bk-text',readonly:true});ta.value=data;out.innerHTML='';out.append(h('p',{class:'hint'},'לא ניתן לשמור קובץ כאן. מעתיקים את הטקסט ושומרים אותו במקום בטוח.'),ta,h('button',{class:'btn soft small',style:'margin-top:8px',onclick:()=>{ta.select();try{navigator.clipboard.writeText(data)}catch(e){}}},'העתק'))}}},'גבה לקובץ'),
     h('button',{class:'btn soft',onclick:()=>fi.click()},'שחזר מקובץ'),fi),out);
+  if(window.cloud&&cloud.enabled)v.append(h('div',{class:'card stack',style:'margin-top:14px'},h('b',null,'סנכרון בין הטלפונים'),h('div',{id:'sync-line',class:'muted'},syncText()),h('div',{class:'hint'},'תמונות של מאכלים נשמרות בכל טלפון בנפרד. התמונה של תומר משותפת.'),h('button',{class:'btn ghost small',onclick:()=>cloud.signOut()},'התנתק')));
   if(saveFail)v.append(h('div',{class:'notice bad',style:'margin-top:10px'},'השמירה בדפדפן לא זמינה כרגע. מומלץ לגבות לקובץ.'));
 }
 
@@ -675,7 +677,103 @@ function mealSheet(){sheet((sh,close)=>{
       const d=dt.value||iso();
       sel.forEach((r,id)=>{(S.logs[id]=S.logs[id]||[]).push({d,r,f:form,n:nt.value.trim(),m:meal});S.logs[id].sort((a,b)=>a.d<b.d?-1:1);bumpAlg(food(id),d)});
       save();close();render()}},'שמור ארוחה'),h('button',{class:'btn ghost',onclick:close},'ביטול')));drawF();drawM();drawAll()})}
+/* ---------- cloud sync (Firebase), hosted version only ---------- */
+const SYNC=['custom','logs','alg','react','plan','shop','recipes','skips','avatar'];
+const MAPS=['logs','alg','plan','shop','skips'];
+const cs={user:null,last:null,ready:false,status:'',unsub:null};
+const clean=o=>JSON.parse(JSON.stringify(o===undefined?null:o));
+const pick=s=>{const o={};SYNC.forEach(k=>{if(s[k]!==undefined)o[k]=clean(s[k])});if(o.avatar===undefined)o.avatar='';return o};
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function pushCloud(){
+  if(!cs.ready||!window.cloud||!cloud.update)return;
+  const cur=pick(S),last=cs.last||{},ups=[];
+  SYNC.forEach(k=>{const a=cur[k],b=last[k];if(eq(a,b))return;
+    const isMap=x=>x&&typeof x==='object'&&!Array.isArray(x);
+    if(MAPS.includes(k)&&isMap(a)&&isMap(b)){
+      new Set(Object.keys(a).concat(Object.keys(b))).forEach(x=>{if(!eq(a[x],b[x]))ups.push([[k,x],Object.prototype.hasOwnProperty.call(a,x)?a[x]:undefined])})
+    }else ups.push([[k],a])});
+  if(!ups.length)return;
+  cs.last=cur;setStatus('saving');
+  cloud.update(ups).then(()=>setStatus('ok')).catch(()=>setStatus('error'));
+}
+function setStatus(s){cs.status=s;const e=document.getElementById('sync-line');if(e)e.textContent=syncText()}
+function syncText(){const u=cs.user&&cs.user.email||'';
+  return cs.status==='saving'?'שומר...':cs.status==='error'?'השמירה לענן נכשלה. הנתונים נשמרו בטלפון וינסו שוב.':cs.ready?'מסונכרן עם הענן'+(u?' · '+u:''):'מתחבר...'}
+function normPlan(p){const o={};for(let d=0;d<7;d++){let x=p&&p[d];if(Array.isArray(x))x={b:[],l:x,d:[]};o[d]={b:(x&&x.b)||[],l:(x&&x.l)||[],d:(x&&x.d)||[]}}return o}
+function mergeData(r,l){
+  const o=clean(pick(r));o.logs=o.logs||{};
+  Object.keys(l.logs||{}).forEach(id=>{const A=o.logs[id]=o.logs[id]||[];l.logs[id].forEach(e=>{if(!A.some(x=>x.d===e.d&&x.r===e.r&&x.f===e.f&&(x.n||'')===(e.n||'')&&(x.m||'')===(e.m||'')))A.push(e)});A.sort((a,b)=>a.d<b.d?-1:1)});
+  o.alg=o.alg||{};Object.keys(l.alg||{}).forEach(c=>{const a=o.alg[c],b=l.alg[c];o.alg[c]=a?{first:a.first<b.first?a.first:b.first,last:a.last>b.last?a.last:b.last}:b});
+  o.react=(o.react||[]);(l.react||[]).forEach(e=>{if(!o.react.some(x=>x.c===e.c&&x.d===e.d&&x.r===e.r&&(x.n||'')===(e.n||'')))o.react.push(e)});
+  o.custom=o.custom||[];(l.custom||[]).forEach(f=>{if(!o.custom.some(x=>x.id===f.id))o.custom.push(f)});
+  o.recipes=o.recipes||[];(l.recipes||[]).forEach(f=>{if(!o.recipes.some(x=>x.name===f.name))o.recipes.push(f)});
+  o.skips=Object.assign({},l.skips||{},o.skips||{});o.shop=Object.assign({},l.shop||{},o.shop||{});
+  const a=normPlan(o.plan),b=normPlan(l.plan);for(let d=0;d<7;d++)['b','l','d'].forEach(m=>{a[d][m]=[...new Set(a[d][m].concat(b[d][m]))]});o.plan=a;
+  o.avatar=o.avatar||l.avatar||'';return o}
+function hasLocal(){return Object.keys(S.logs||{}).length||(S.react||[]).length||(S.custom||[]).length||(S.recipes||[]).length||Object.keys(S.plan||{}).some(d=>planIds(d).length)}
+function applyRemote(d){const nd=Object.assign({custom:[],logs:{},alg:{},react:[],plan:{},shop:{},recipes:[],skips:{},avatar:''},d);
+  if(eq(pick(S),pick(nd)))return;SYNC.forEach(k=>{S[k]=clean(nd[k])});
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}render()}
+function onSnap(data){
+  if(cs.choosing)return;
+  const first=!cs.ready;
+  if(first){
+    const synced=(()=>{try{return localStorage.getItem('tomer-synced')==='1'}catch(e){return false}})();
+    const mark=()=>{try{localStorage.setItem('tomer-synced','1')}catch(e){}};
+    if(!data){cs.last=null;cs.ready=true;cloud.setAll(pick(S)).then(()=>{cs.last=pick(S);mark();setStatus('ok')}).catch(()=>setStatus('error'));return}
+    if(!synced&&hasLocal()){
+      cs.last=pick(data);cs.ready=false;cs.choosing=true;
+      sheet((sh,close)=>{sh.append(h('h2',{style:'margin-top:0'},'יש נתונים בענן ובטלפון הזה'),h('p',null,'איך להמשיך?'),
+        h('div',{class:'stack'},
+          h('button',{class:'btn',onclick:()=>{cs.choosing=false;const m=mergeData(data,S);SYNC.forEach(k=>{S[k]=clean(m[k])});cs.ready=true;cs.last=pick(data);mark();close();cloud.setAll(pick(S)).then(()=>{cs.last=pick(S);setStatus('ok')}).catch(()=>setStatus('error'));try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}render()}},'מזג את הנתונים של הטלפון הזה לענן'),
+          h('button',{class:'btn soft',onclick:()=>{cs.choosing=false;cs.ready=true;mark();close();applyRemote(data);cs.last=pick(S);setStatus('ok')}},'השתמש בנתוני הענן (הנתונים בטלפון הזה יוחלפו)')))});
+      return}
+    cs.ready=true;mark();applyRemote(data||{});cs.last=pick(S);setStatus('ok');return}
+  cs.last=pick(Object.assign({custom:[],logs:{},alg:{},react:[],plan:{},shop:{},recipes:[],skips:{},avatar:''},data||{}));applyRemote(data||{});setStatus('ok')}
+function loginScreen(msg){
+  let el=document.getElementById('login');if(el)el.remove();
+  const em=h('input',{type:'text',id:'lg-email',placeholder:'אימייל',autocomplete:'username',dir:'ltr',inputmode:'email'});
+  const pw=h('input',{type:'password',id:'lg-pass',placeholder:'סיסמה',autocomplete:'current-password',dir:'ltr'});
+  const note=h('div',{class:'hint',style:'margin-top:8px;color:var(--bad)'},msg||'');
+  const go=async()=>{note.textContent='';try{await cloud.signIn(em.value.trim(),pw.value)}catch(e){note.textContent='ההתחברות נכשלה. בדקו אימייל וסיסמה.'}};
+  el=h('div',{id:'login',class:'sheet-bg',style:'align-items:center;z-index:60;background:var(--bg)'},
+    h('div',{class:'sheet',style:'border-radius:26px;max-width:420px;margin:16px'},
+      h('div',{class:'row',style:'justify-content:center;margin-bottom:8px'},h('span',{class:'avatar'},'ת')),
+      h('h2',{style:'margin:0 0 4px;text-align:center'},'תומר אוכל'),h('p',{class:'muted',style:'text-align:center;margin:0 0 10px'},'התחברות כדי לסנכרן בין הטלפונים'),
+      h('label',{for:'lg-email'},'אימייל'),em,h('label',{for:'lg-pass'},'סיסמה'),pw,note,
+      h('button',{class:'btn',style:'width:100%;margin-top:14px',onclick:go},'התחבר')));
+  pw.addEventListener('keydown',e=>{if(e.key==='Enter')go()});
+  document.body.append(el)}
+function initCloud(){
+  if(!window.cloud||!cloud.enabled||cs.init)return;cs.init=true;
+  cloud.onAuth(u=>{
+    cs.user=u;
+    if(cs.unsub){cs.unsub();cs.unsub=null}cs.ready=false;cs.last=null;
+    const old=document.getElementById('login');
+    if(!u){loginScreen();return}
+    if(old)old.remove();setStatus('');
+    cs.unsub=cloud.subscribe(onSnap,()=>setStatus('error'))})}
+window.addEventListener('cloud-ready',initCloud);initCloud();
 
+</script>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,onSnapshot,setDoc,updateDoc,deleteField,FieldPath} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+const cfg=window.FIREBASE_CONFIG;
+if(cfg&&cfg.apiKey&&!String(cfg.apiKey).startsWith('PASTE')){
+  const app=initializeApp(cfg);const auth=getAuth(app);
+  const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+  const ref=doc(db,'families','tomer');
+  window.cloud={enabled:true,
+    onAuth:cb=>onAuthStateChanged(auth,cb),
+    signIn:(e,p)=>signInWithEmailAndPassword(auth,e,p),
+    signOut:()=>signOut(auth),
+    subscribe:(cb,err)=>onSnapshot(ref,s=>cb(s.exists()?s.data():null),err),
+    setAll:d=>setDoc(ref,d),
+    update:ups=>{const a=[];ups.forEach(([path,val])=>{a.push(new FieldPath(...path),val===undefined?deleteField():val)});return updateDoc(ref,...a)}};
+}
+window.dispatchEvent(new Event('cloud-ready'));
 </script>
 </body>
 </html>
